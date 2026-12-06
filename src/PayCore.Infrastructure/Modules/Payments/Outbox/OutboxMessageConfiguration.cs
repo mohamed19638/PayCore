@@ -21,11 +21,11 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
         _ = builder.Property(message => message.AttemptCount).IsRequired();
         _ = builder.Property(message => message.LastError).HasMaxLength(2000);
         _ = builder.HasIndex(message => new
-            {
-                message.PublishedAtUtc,
-                message.LockedUntilUtc,
-                message.CreatedAtUtc
-            })
+        {
+            message.PublishedAtUtc,
+            message.LockedUntilUtc,
+            message.CreatedAtUtc
+        })
             .HasDatabaseName("IX_outbox_unpublished_claim")
             .HasFilter("\"PublishedAtUtc\" IS NULL");
     }
