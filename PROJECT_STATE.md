@@ -1,0 +1,26 @@
+# PayCore Project State
+
+- Current task: Feature 3, Task 3.1 PaymentAttempt Domain and SQL Schema (complete).
+- Completed: `AuthenticateApiKeyService`, `ApiKeyAuthHandler`, `X-Api-Key` scheme registration, authorization middleware, protected `GET /v1/merchants/me`, and authenticated `POST /v1/api-keys/revoke`.
+- Revoke behavior: request body carries the target `keyId`; the authenticated `ClaimTypes.NameIdentifier` scopes lookup to the caller's Merchant. The Domain revokes a key only inside that Merchant aggregate. Success returns `204`; a key outside the Merchant returns `404`.
+- Persistence: command flow loads the Merchant with tracking and persists the Domain change through `IMerchantRepository`; read-only repository methods remain `AsNoTracking`.
+- Payment Domain foundation: `Money` stores positive bounded amounts as `long` minor units and normalizes the `EGP`/`USD` allowlist. `SandboxPaymentTokens` is the single catalog for allowed sandbox payment scenarios.
+- Payment Domain entity: `Payment` starts as `Pending`, accepts only allowed sandbox tokens, uses a version 7 ID, and exposes guarded `Pending -> Processing -> Succeeded/Failed` transitions.
+- Idempotency Domain: `RequestHasher` validates 16..128 character keys, hashes keys with SHA-256, and hashes a named canonical request representation. `IdempotencyRecord` stores merchant scope, both hashes, resource ID, and creation time.
+- Payment persistence: EF Core maps `Money` as a complex type into `AmountMinor` and `Currency`, configures Merchant foreign keys, the payment pagination index, and unique idempotency index. Migration `AddPaymentAcceptance` creates both tables.
+- Payment repository: `IPaymentAcceptanceRepository` and `SqlPaymentAcceptanceRepository` provide merchant-scoped no-tracking reads, `(CreatedAtUtc, Id)` keyset pages, and a transactionally atomic Payment + idempotency insert. PostgreSQL unique violation on the idempotency constraint rolls back and returns `DuplicateKey`.
+- Create Payment application flow: validates inputs, creates and stores Payment with idempotency hashes, returns `Created`, replays the original Payment for matching requests, returns `Conflict` for changed payloads, and re-reads after duplicate insert races.
+- Get/list Payment application flow: Merchant-scoped `GetByIdAsync`; `ListAsync` validates limit 1..100, decodes cursor safely, fetches one extra item to determine `HasMore`, and returns a URL-safe cursor based on `(CreatedAtUtc, Id)`.
+- API diagnostics: `CorrelationIdMiddleware` validates or generates and echoes `X-Correlation-ID`, and adds it to the logging scope. `GlobalExceptionHandler` logs unhandled exceptions and returns generic RFC 9457 `ProblemDetails` with the correlation ID and no internal exception details.
+- Payment HTTP endpoints: authenticated `POST /v1/payments` gets Merchant ID only from claims and maps create/replay/conflict to `202`/`200 + Idempotency-Replayed`/`409`; authenticated `GET /v1/payments/{id}` is Merchant-scoped and returns `404` for another Merchant's payment.
+- Payment list endpoint: authenticated `GET /v1/payments` exposes bounded cursor pagination with `Items`, `NextCursor`, and `HasMore`, always using the authenticated Merchant scope.
+- Payment attempt foundation: `PaymentAttempt` has a stable `pay-{PaymentId}` external reference, guarded lease claims/finalization, retry tracking, and terminal state protection. EF configuration and migration `AddPaymentAttempts` define its Payment/Merchant foreign keys and required indexes; migration is applied to local PostgreSQL.
+- Authentication invariant: the Domain validates Merchant and API key state; successful requests receive `ClaimTypes.NameIdentifier` from the authenticated Merchant ID.
+- Failure behavior: missing, malformed, unknown, wrong-secret, expired, revoked, and inactive-Merchant API keys receive the same `401 application/problem+json` body without a `traceId`.
+- Local startup: `docker compose up --build`; PostgreSQL and API start together, development migrations run at startup, API listens on port 8080.
+- Verification: migration applied to local PostgreSQL; repository integration tests cover concurrent duplicate insertion, merchant scoping, no-tracking reads, and cursor page ordering.
+- Verification: full solution tests pass (71 unit, 3 architecture, 5 PostgreSQL integration, 7 API pipeline tests); build has 0 warnings and 0 errors.
+- Verification: full solution tests pass (77 unit, 3 architecture, 8 API pipeline, 6 PostgreSQL integration); build has 0 warnings and 0 errors. PostgreSQL reports `AddPaymentAttempts` applied.
+- Feature 3, Task 3.2 partial scope: the `OutboxMessage` and `PaymentExecutionRequested` Domain types, `OutboxMessageConfiguration`, the `AppDbContext` mapping, and `AddOutboxMessages` migration are implemented. The atomic creation flow is intentionally deferred: `CreatePaymentService` and `SqlPaymentAcceptanceRepository` were not changed, so newly accepted Payments do not yet create Outbox messages.
+- Next scope: finish Task 3.2 by coordinating `Payment`, `PaymentAttempt`, and `OutboxMessage` persistence in one transaction, after explicit user direction.
+- Boundary: Educational sandbox simulation; no production payment integration.

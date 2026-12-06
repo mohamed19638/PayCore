@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: paycore
+      POSTGRES_USER: paycore
+      POSTGRES_PASSWORD: ${PAYCORE_DB_PASSWORD:-paycore-local-only}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paycore -d paycore"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - paycore-postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      PAYCORE_CONNECTION: Host=postgres;Port=5432;Database=paycore;Username=paycore;Password=${PAYCORE_DB_PASSWORD:-paycore-local-only}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  paycore-postgres-data:
