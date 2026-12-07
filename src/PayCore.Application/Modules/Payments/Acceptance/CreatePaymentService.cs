@@ -1,11 +1,18 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 
 namespace PayCore.Application.Modules.Payments.Acceptance;
 
 public sealed class CreatePaymentService
 {
+    private const string PaymentExecutionEventType = "ExecutePayment";
+    private const string PaymentExecutionRoutingKey = "payments.execute";
+    private static readonly JsonSerializerOptions EventJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly IPaymentAcceptanceRepository _repository;
     private readonly TimeProvider _timeProvider;
 
@@ -16,7 +23,6 @@ public sealed class CreatePaymentService
 
         _repository = repository;
         _timeProvider = timeProvider;
-
     }
 
     public async Task<CreatePaymentResult> CreateAsync(
@@ -64,10 +70,27 @@ public sealed class CreatePaymentService
             requestHash,
             payment.Id,
             now);
+        PaymentAttempt paymentAttempt = PaymentAttempt.Create(payment.Id, merchantId, now);
+        PaymentExecutionRequested executionRequested = new(
+            payment.Id,
+            merchantId,
+            paymentAttempt.Id,
+            paymentAttempt.ExternalReference,
+            validatedAmount.AmountMinor,
+            validatedAmount.Currency,
+            normalizedPaymentToken);
+        string payloadJson = JsonSerializer.Serialize(executionRequested, EventJsonOptions);
+        OutboxMessage outboxMessage = OutboxMessage.Create(
+            PaymentExecutionEventType,
+            PaymentExecutionRoutingKey,
+            payloadJson,
+            now);
 
         PaymentInsertOutcome insertOutcome = await _repository.InsertPaymentWithIdempotencyAsync(
             payment,
             idempotencyRecord,
+            paymentAttempt,
+            outboxMessage,
             cancellationToken);
         if (insertOutcome == PaymentInsertOutcome.Inserted)
         {

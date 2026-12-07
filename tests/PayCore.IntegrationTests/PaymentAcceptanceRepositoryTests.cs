@@ -1,7 +1,11 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PayCore.Application.Interfaces.Payments.Acceptance;
+using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.MerchantAccess;
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 using PayCore.Infrastructure.Data;
 using PayCore.Infrastructure.Modules.MerchantAccess;
 using PayCore.Infrastructure.Modules.Payments.Acceptance;
@@ -11,8 +15,56 @@ namespace PayCore.IntegrationTests;
 [Collection(PostgreSqlTestGroup.Name)]
 public sealed class PaymentAcceptanceRepositoryTests(PostgreSqlFixture fixture)
 {
+    private static readonly JsonSerializerOptions TestJsonOptions = new(JsonSerializerDefaults.Web);
+
     [Fact]
-    public async Task ConcurrentInsertsWithSameIdempotencyKeyPersistOnlyOnePayment()
+    public async Task CreatePaymentAcceptancePersistsPaymentIdempotencyAttemptAndOutbox()
+    {
+        await fixture.ResetDatabaseAsync();
+        await using AppDbContext dbContext = CreateContext();
+        await dbContext.Database.MigrateAsync();
+        DateTimeOffset now = TimeProvider.System.GetUtcNow();
+        (Merchant merchant, _) = Merchant.Register("Outbox Shop", now);
+        MerchantRepository merchantRepository = new(dbContext);
+        await merchantRepository.AddAsync(merchant, CancellationToken.None);
+
+        SqlPaymentAcceptanceRepository repository = new(dbContext);
+        CreatePaymentService service = new(repository, TimeProvider.System);
+        CreatePaymentResult result = await service.CreateAsync(
+            merchant.Id,
+            Money.Create(4999, "EGP"),
+            SandboxPaymentTokens.Approved,
+            "outbox-acceptance-key-01",
+            CancellationToken.None);
+
+        Assert.Equal(CreatePaymentOutcome.Created, result.Outcome);
+        Payment payment = Assert.IsType<Payment>(result.Payment);
+        dbContext.ChangeTracker.Clear();
+        IdempotencyRecord record = await dbContext.IdempotencyRecords.AsNoTracking().SingleAsync();
+        PaymentAttempt attempt = await dbContext.PaymentAttempts.AsNoTracking().SingleAsync();
+        OutboxMessage outboxMessage = await dbContext.OutboxMessages.AsNoTracking().SingleAsync();
+        PaymentExecutionRequested executionRequested = Assert.IsType<PaymentExecutionRequested>(
+            JsonSerializer.Deserialize<PaymentExecutionRequested>(
+                outboxMessage.PayloadJson,
+                TestJsonOptions));
+
+        Assert.Equal(1, await dbContext.Payments.CountAsync());
+        Assert.Equal(payment.Id, record.ResourceId);
+        Assert.Equal(payment.Id, attempt.PaymentId);
+        Assert.Equal($"pay-{payment.Id:N}", attempt.ExternalReference);
+        Assert.Equal("ExecutePayment", outboxMessage.EventType);
+        Assert.Equal("payments.execute", outboxMessage.RoutingKey);
+        Assert.Equal(payment.Id, executionRequested.PaymentId);
+        Assert.Equal(merchant.Id, executionRequested.MerchantId);
+        Assert.Equal(attempt.Id, executionRequested.AttemptId);
+        Assert.Equal(attempt.ExternalReference, executionRequested.ExternalReference);
+        Assert.Equal(payment.Amount.AmountMinor, executionRequested.AmountMinor);
+        Assert.Equal(payment.Amount.Currency, executionRequested.Currency);
+        Assert.Equal(payment.PaymentToken, executionRequested.PaymentToken);
+    }
+
+    [Fact]
+    public async Task ConcurrentDuplicateInsertRollsBackLosingPaymentAttemptAndOutbox()
     {
         await fixture.ResetDatabaseAsync();
         await using AppDbContext setupContext = CreateContext();
@@ -27,12 +79,12 @@ public sealed class PaymentAcceptanceRepositoryTests(PostgreSqlFixture fixture)
             4999,
             "EGP",
             SandboxPaymentTokens.Approved);
-        (Payment firstPayment, IdempotencyRecord firstRecord) = CreateInsert(
+        (Payment firstPayment, IdempotencyRecord firstRecord, PaymentAttempt firstAttempt, OutboxMessage firstOutboxMessage) = CreateInsert(
             merchant.Id,
             keyHash,
             requestHash,
             now);
-        (Payment secondPayment, IdempotencyRecord secondRecord) = CreateInsert(
+        (Payment secondPayment, IdempotencyRecord secondRecord, PaymentAttempt secondAttempt, OutboxMessage secondOutboxMessage) = CreateInsert(
             merchant.Id,
             keyHash,
             requestHash,
@@ -47,10 +99,14 @@ public sealed class PaymentAcceptanceRepositoryTests(PostgreSqlFixture fixture)
             firstRepository.InsertPaymentWithIdempotencyAsync(
                 firstPayment,
                 firstRecord,
+                firstAttempt,
+                firstOutboxMessage,
                 CancellationToken.None),
             secondRepository.InsertPaymentWithIdempotencyAsync(
                 secondPayment,
                 secondRecord,
+                secondAttempt,
+                secondOutboxMessage,
                 CancellationToken.None));
 
         Assert.Equal(1, outcomes.Count(outcome => outcome == PaymentInsertOutcome.Inserted));
@@ -59,6 +115,8 @@ public sealed class PaymentAcceptanceRepositoryTests(PostgreSqlFixture fixture)
         await using AppDbContext verificationContext = CreateContext();
         Assert.Equal(1, await verificationContext.Payments.CountAsync(payment => payment.MerchantId == merchant.Id));
         Assert.Equal(1, await verificationContext.IdempotencyRecords.CountAsync(record => record.MerchantId == merchant.Id));
+        Assert.Equal(1, await verificationContext.PaymentAttempts.CountAsync(attempt => attempt.MerchantId == merchant.Id));
+        Assert.Equal(1, await verificationContext.OutboxMessages.CountAsync());
     }
 
     [Fact]
@@ -117,7 +175,11 @@ public sealed class PaymentAcceptanceRepositoryTests(PostgreSqlFixture fixture)
         Assert.Empty(queryContext.ChangeTracker.Entries());
     }
 
-    private static (Payment Payment, IdempotencyRecord Record) CreateInsert(
+    private static (
+        Payment Payment,
+        IdempotencyRecord Record,
+        PaymentAttempt Attempt,
+        OutboxMessage OutboxMessage) CreateInsert(
         Guid merchantId,
         byte[] keyHash,
         byte[] requestHash,
@@ -135,7 +197,24 @@ public sealed class PaymentAcceptanceRepositoryTests(PostgreSqlFixture fixture)
             requestHash,
             payment.Id,
             now);
-        return (payment, record);
+        PaymentAttempt attempt = PaymentAttempt.Create(payment.Id, merchantId, now);
+        PaymentExecutionRequested executionRequested = new(
+            payment.Id,
+            merchantId,
+            attempt.Id,
+            attempt.ExternalReference,
+            payment.Amount.AmountMinor,
+            payment.Amount.Currency,
+            payment.PaymentToken);
+        string payloadJson = JsonSerializer.Serialize(
+            executionRequested,
+            TestJsonOptions);
+        OutboxMessage outboxMessage = OutboxMessage.Create(
+            "ExecutePayment",
+            "payments.execute",
+            payloadJson,
+            now);
+        return (payment, record, attempt, outboxMessage);
     }
 
     private AppDbContext CreateContext()

@@ -1,12 +1,16 @@
+using System.Text.Json;
 using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 
 namespace PayCore.UnitTests;
 
 public sealed class CreatePaymentServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly JsonSerializerOptions TestJsonOptions = new(JsonSerializerDefaults.Web);
 
     [Fact]
     public async Task CreateAsyncCreatesPaymentAndIdempotencyRecord()
@@ -26,6 +30,18 @@ public sealed class CreatePaymentServiceTests
         Assert.Equal(PaymentStatus.Pending, payment.Status);
         Assert.NotNull(repository.Record);
         Assert.Equal(payment.Id, repository.Record.ResourceId);
+        PaymentAttempt attempt = Assert.IsType<PaymentAttempt>(repository.RecordedPaymentAttempt);
+        OutboxMessage outboxMessage = Assert.IsType<OutboxMessage>(repository.RecordedOutboxMessage);
+        PaymentExecutionRequested executionRequested = Assert.IsType<PaymentExecutionRequested>(
+            JsonSerializer.Deserialize<PaymentExecutionRequested>(
+                outboxMessage.PayloadJson,
+                TestJsonOptions));
+        Assert.Equal(payment.Id, attempt.PaymentId);
+        Assert.Equal(payment.Id, executionRequested.PaymentId);
+        Assert.Equal(attempt.Id, executionRequested.AttemptId);
+        Assert.Equal(attempt.ExternalReference, executionRequested.ExternalReference);
+        Assert.Equal("ExecutePayment", outboxMessage.EventType);
+        Assert.Equal("payments.execute", outboxMessage.RoutingKey);
     }
 
     [Fact]
@@ -115,6 +131,10 @@ public sealed class CreatePaymentServiceTests
 
         public IdempotencyRecord? Record => _records.SingleOrDefault();
 
+        public PaymentAttempt? RecordedPaymentAttempt { get; private set; }
+
+        public OutboxMessage? RecordedOutboxMessage { get; private set; }
+
         public Task<IdempotencyRecord?> FindIdempotencyRecordAsync(
             Guid merchantId,
             IdempotencyOperationScope operationScope,
@@ -131,6 +151,8 @@ public sealed class CreatePaymentServiceTests
         public Task<PaymentInsertOutcome> InsertPaymentWithIdempotencyAsync(
             Payment payment,
             IdempotencyRecord idempotencyRecord,
+            PaymentAttempt paymentAttempt,
+            OutboxMessage outboxMessage,
             CancellationToken cancellationToken)
         {
             InsertCount++;
@@ -155,6 +177,8 @@ public sealed class CreatePaymentServiceTests
 
             _payments.Add(payment);
             _records.Add(idempotencyRecord);
+            RecordedPaymentAttempt = paymentAttempt;
+            RecordedOutboxMessage = outboxMessage;
             return Task.FromResult(PaymentInsertOutcome.Inserted);
         }
 

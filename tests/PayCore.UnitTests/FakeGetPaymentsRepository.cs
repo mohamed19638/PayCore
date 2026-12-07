@@ -1,5 +1,7 @@
 using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 
 namespace PayCore.UnitTests;
 
@@ -24,6 +26,8 @@ public sealed class FakeGetPaymentsRepository : IPaymentAcceptanceRepository
     public Task<PaymentInsertOutcome> InsertPaymentWithIdempotencyAsync(
         Payment payment,
         IdempotencyRecord idempotencyRecord,
+        PaymentAttempt paymentAttempt,
+        OutboxMessage outboxMessage,
         CancellationToken cancellationToken)
     {
         throw new NotSupportedException();

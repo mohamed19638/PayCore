@@ -1,5 +1,7 @@
 using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 
 namespace PayCore.Api.Tests;
 
@@ -29,6 +31,8 @@ public sealed class ApiFakePaymentAcceptanceRepository : IPaymentAcceptanceRepos
     public Task<PaymentInsertOutcome> InsertPaymentWithIdempotencyAsync(
         Payment payment,
         IdempotencyRecord idempotencyRecord,
+        PaymentAttempt paymentAttempt,
+        OutboxMessage outboxMessage,
         CancellationToken cancellationToken)
     {
         bool duplicate = _records.Any(existing =>

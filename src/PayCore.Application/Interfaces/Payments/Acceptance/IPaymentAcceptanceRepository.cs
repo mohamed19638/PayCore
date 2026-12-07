@@ -1,4 +1,6 @@
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 
 namespace PayCore.Application.Interfaces.Payments.Acceptance;
 
@@ -13,6 +15,8 @@ public interface IPaymentAcceptanceRepository
     Task<PaymentInsertOutcome> InsertPaymentWithIdempotencyAsync(
         Payment payment,
         IdempotencyRecord idempotencyRecord,
+        PaymentAttempt paymentAttempt,
+        OutboxMessage outboxMessage,
         CancellationToken cancellationToken);
 
     Task<Payment?> FindPaymentAsync(

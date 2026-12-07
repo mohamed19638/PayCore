@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
+using PayCore.Domain.Modules.Payments.Execution;
+using PayCore.Domain.Modules.Payments.Outbox;
 using PayCore.Infrastructure.Data;
 
 namespace PayCore.Infrastructure.Modules.Payments.Acceptance;
@@ -37,10 +39,14 @@ public sealed class SqlPaymentAcceptanceRepository : IPaymentAcceptanceRepositor
     public async Task<PaymentInsertOutcome> InsertPaymentWithIdempotencyAsync(
         Payment payment,
         IdempotencyRecord idempotencyRecord,
+        PaymentAttempt paymentAttempt,
+        OutboxMessage outboxMessage,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(payment);
         ArgumentNullException.ThrowIfNull(idempotencyRecord);
+        ArgumentNullException.ThrowIfNull(paymentAttempt);
+        ArgumentNullException.ThrowIfNull(outboxMessage);
 
         await using Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction =
             await _dbContext.Database.BeginTransactionAsync(cancellationToken);
@@ -48,6 +54,8 @@ public sealed class SqlPaymentAcceptanceRepository : IPaymentAcceptanceRepositor
         {
             _ = _dbContext.Payments.Add(payment);
             _ = _dbContext.IdempotencyRecords.Add(idempotencyRecord);
+            _ = _dbContext.PaymentAttempts.Add(paymentAttempt);
+            _ = _dbContext.OutboxMessages.Add(outboxMessage);
             _ = await _dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return PaymentInsertOutcome.Inserted;
