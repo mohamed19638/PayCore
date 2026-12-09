@@ -5,8 +5,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using PayCore.Api.Middleware;
 using PayCore.Api.Modules.MerchantAccess;
-using PayCore.Application.Interfaces.MerchantAccess;
-using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Application.Modules.MerchantAccess;
 using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Infrastructure.Data;
@@ -14,6 +12,7 @@ using PayCore.Infrastructure.Modules.MerchantAccess;
 using PayCore.Infrastructure.Modules.Payments.Acceptance;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+JsonSerializerOptions unauthorizedResponseJsonOptions = new(JsonSerializerDefaults.Web);
 
 builder.Services.AddControllers();
 builder.Services.AddScoped<IMerchantRepository, MerchantRepository>();
@@ -68,7 +67,7 @@ app.UseStatusCodePages(async statusCodeContext =>
     await JsonSerializer.SerializeAsync(
         response.Body,
         problemDetails,
-        new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        unauthorizedResponseJsonOptions,
         statusCodeContext.HttpContext.RequestAborted);
 });
 app.UseAuthentication();

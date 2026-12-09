@@ -19,9 +19,9 @@ Work as my **Senior Backend Engineering Partner**.
 
 PayCore is an educational **sandbox simulation** of a Payment Gateway and Double-Entry Ledger built with:
 - **.NET 11 (`net11.0`)**, ASP.NET Core Controllers
-- **EF Core + SQL Server** (authoritative financial source of truth)
+- **EF Core + PostgreSQL via Npgsql** (authoritative financial source of truth)
 - **RabbitMQ** (durable at-least-once transport, never the financial source of truth)
-- **xUnit + Testcontainers (MsSql & RabbitMq)**
+- **xUnit + Testcontainers (PostgreSql & RabbitMq)**
 
 Security boundaries:
 - Never store real card numbers (PAN) or CVV; use the shared `SandboxPaymentTokens` catalog only.
@@ -69,8 +69,9 @@ Every name must communicate business intent on first read:
    1. Constants and static fields
    2. Instance `readonly` fields
    3. Constructor(s)
-   4. `public` methods
-   5. `private` helper methods (grouped cleanly after public methods; aligns with StyleCop SA1202 and keeps analyzer warnings at zero)
+   4. Public properties
+   5. `private` helper methods, placed before their first caller
+   6. Public operation methods, arranged in runtime or business-flow order with callees before callers
 5. **Short methods & shallow nesting:** Target <= 25 lines per method, <= 4 parameters (use a Command/Request record if more), prefer early returns.
 
 ---
@@ -82,15 +83,15 @@ Every implementation MUST obey these invariants:
 1. **Money, Time & Identifiers:**
    - Represent money strictly as `long` minor units + `Currency` allowlist (`EGP`, `USD`) — never `decimal`, `float`, or `double`.
    - Use `TimeProvider` (`GetUtcNow()`) everywhere — never `DateTime.Now` or `DateTime.UtcNow`.
-   - Use `Guid.CreateVersion7()` for internal and resource IDs. **Honest SQL Server note:** `Guid.CreateVersion7()` is **NOT** sequential/append-friendly for SQL Server `uniqueidentifier` clustered indexes because SQL Server `SqlGuid` sorts by the trailing byte groups (`10..15`, then `8..9`, etc.) before the leading timestamp bytes. We adopt `Guid.CreateVersion7()` for non-guessable IDs (74 random bits) with a time-ordered string prefix that makes logs and debugging easier to inspect (noting the timestamp-leakage trade-off for public IDs). Keyset pagination avoids clustering issues by indexing and ordering explicitly by `(CreatedAtUtc, Id)`; if high-volume write fragmentation ever mattered in production, we would switch to a `bigint IDENTITY` clustered surrogate PK or `SequentialGuidValueGenerator`.
+   - Use `Guid.CreateVersion7()` for internal and resource IDs, stored as PostgreSQL `uuid` values. Treat UUIDv7 as an identifier format, not a guarantee of a particular index-performance result; keyset pagination orders explicitly by `(CreatedAtUtc, Id)`, and any high-volume index strategy must be measured against the PostgreSQL workload.
 2. **Database, Outbox & Locking Safety:**
    - All read-only EF Core queries MUST use `.AsNoTracking()`.
    - **Never** hold a SQL transaction open during a Gateway or RabbitMQ network call (`Claim` short tx -> `Network call` outside tx -> `Finalize` short tx).
-   - **Outbox Delivery (AT-LEAST-ONCE):** Outbox messages use a persisted lease (`LockToken` + `LockedUntilUtc`) claimed via an **atomic conditional SQL `UPDATE`** inside a short transaction (`WHERE PublishedAtUtc IS NULL AND (LockedUntilUtc IS NULL OR LockedUntilUtc <= @now)`). Publish to RabbitMQ **outside** any SQL transaction, then mark `PublishedAtUtc` (checking `LockToken` still matches) in a second short transaction. If the publisher crashes after RabbitMQ confirm and before `MarkPublishedAsync`, the lease expires and the message is republished — therefore delivery is **AT-LEAST-ONCE**, and all consumers MUST be idempotent.
-   - **Worker Claims (`ClaimAttemptAsync` / `ClaimRefundAsync`):** Never use plain `READ COMMITTED` read-then-write. Use an atomic conditional SQL `UPDATE` (with `LeaseToken` + `LeaseExpiresAtUtc`) so two workers receiving a duplicate delivery cannot both claim the same attempt.
-   - **Pool-Safe `LOCK_TIMEOUT`:** Whenever setting `SET LOCK_TIMEOUT` on a pooled SQL connection, ALWAYS reset `SET LOCK_TIMEOUT -1` in a `finally` block.
+   - **Outbox Delivery (AT-LEAST-ONCE):** Outbox messages use a persisted lease (`LockToken` + `LockedUntilUtc`). In PostgreSQL, claim available rows atomically with `FOR UPDATE SKIP LOCKED` and set the lease in the same statement/short transaction. Publish to RabbitMQ **outside** any database transaction, then mark `PublishedAtUtc` (checking `LockToken` still matches) in a second short transaction. If the publisher crashes after RabbitMQ confirm and before `MarkPublishedAsync`, the lease expires and the message is republished — therefore delivery is **AT-LEAST-ONCE**, and all consumers MUST be idempotent.
+   - **Worker Claims (`ClaimAttemptAsync` / `ClaimRefundAsync`):** Never use plain `READ COMMITTED` read-then-write. Use a PostgreSQL atomic conditional `UPDATE` (with `LeaseToken` + `LeaseExpiresAtUtc`, and `RETURNING` when the caller needs the claimed row) so two workers receiving a duplicate delivery cannot both claim the same attempt.
+   - **Transaction-Scoped Lock Timeout:** When a transaction needs a bounded row-lock wait, use PostgreSQL `SET LOCAL lock_timeout = '2s'` inside that transaction. Its setting ends with the transaction, so it cannot leak through a pooled connection.
    - Always pass `CancellationToken` as the last parameter of every async method and forward it.
-   - Use EF Core `MigrateAsync()` (never `EnsureCreatedAsync()`) in SQL Server integration tests so real migrations are verified.
+   - Use EF Core `MigrateAsync()` (never `EnsureCreatedAsync()`) in PostgreSQL integration tests so real migrations are verified. Keep migration ownership singular: in the current development setup the API applies migrations; other hosts must not independently run startup migrations against the same database.
 3. **Security & Input Bounds:**
    - Derive `MerchantId` strictly from authenticated `ClaimTypes.NameIdentifier` — never from request body or query.
    - Return `404 Not Found` (not `403`) when Tenant A queries Tenant B's resource ID (prevent existence leaks).
@@ -112,7 +113,7 @@ Every implementation MUST obey these invariants:
 - **Unit Tests (`PayCore.UnitTests`):** Domain invariants, hashing, parsing edge cases, state transitions, orchestration branches.
 - **Architecture Tests (`PayCore.ArchitectureTests`):** Assembly dependency directions and module isolation checks.
 - **HTTP Pipeline Tests (`PayCore.Api.Tests` via `WebApplicationFactory`):** Middleware, auth handler, correlation IDs, ProblemDetails, input bounds, and cross-tenant IDOR (`404`).
-- **Real Container Tests (`PayCore.IntegrationTests` via shared Testcontainers fixtures):** Real migrations (`MigrateAsync`), unique constraints, concurrent idempotency race, concurrent outbox/worker claim race, concurrent refund `UPDLOCK` race, and real RabbitMQ end-to-end execution.
+- **Real Container Tests (`PayCore.IntegrationTests` via shared Testcontainers fixtures):** Real PostgreSQL migrations (`MigrateAsync`), unique constraints, concurrent idempotency race, concurrent outbox/worker claim race, concurrent PostgreSQL row-lock refund race, and real RabbitMQ end-to-end execution.
 
 ---
 

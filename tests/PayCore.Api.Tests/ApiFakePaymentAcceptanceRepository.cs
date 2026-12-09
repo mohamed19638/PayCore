@@ -1,4 +1,4 @@
-using PayCore.Application.Interfaces.Payments.Acceptance;
+using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Execution;
 using PayCore.Domain.Modules.Payments.Outbox;

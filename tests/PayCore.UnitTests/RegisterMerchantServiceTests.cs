@@ -26,7 +26,7 @@ public sealed class RegisterMerchantServiceTests
         ApiKey savedApiKey = Assert.Single(savedMerchant.ApiKeys);
         Assert.Equal(expiresAtUtc, savedApiKey.ExpiresAtUtc);
         Assert.Equal(cancellationToken, repository.ReceivedCancellationToken);
-        Assert.True(ApiKey.TryParse(result.RawApiKey, out string keyId, out _));
+        Assert.True(ApiKeyHasher.TryParse(result.RawApiKey, out string keyId, out _));
         Assert.Equal(keyId, savedApiKey.KeyId);
     }
 }

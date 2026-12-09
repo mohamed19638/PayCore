@@ -25,6 +25,24 @@ public sealed class PaymentsController : ControllerBase
         _getPaymentsService = getPaymentsService;
     }
 
+    private bool TryGetMerchantId(out Guid merchantId)
+    {
+        return Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out merchantId)
+            && merchantId != Guid.Empty;
+    }
+
+    private static PaymentHttpResponse ToResponse(Payment payment)
+    {
+        return new PaymentHttpResponse(
+            payment.Id,
+            payment.MerchantId,
+            payment.Amount.AmountMinor,
+            payment.Amount.Currency,
+            payment.Status,
+            payment.CreatedAtUtc,
+            payment.UpdatedAtUtc);
+    }
+
     [HttpPost]
     public async Task<ActionResult<PaymentHttpResponse>> CreateAsync(
         [FromBody] CreatePaymentHttpRequest? request,
@@ -46,6 +64,17 @@ public sealed class PaymentsController : ControllerBase
             return Unauthorized();
         }
 
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Type = "about:blank",
+                Title = "Invalid payment request.",
+                Detail = "Idempotency-Key header is required.",
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+
         try
         {
             Money amount = Money.Create(request.AmountMinor, request.Currency);
@@ -53,7 +82,7 @@ public sealed class PaymentsController : ControllerBase
                 merchantId,
                 amount,
                 request.PaymentToken,
-                idempotencyKey!,
+                idempotencyKey,
                 cancellationToken);
 
             if (result.Outcome == CreatePaymentOutcome.Conflict)
@@ -140,21 +169,4 @@ public sealed class PaymentsController : ControllerBase
         }
     }
 
-    private bool TryGetMerchantId(out Guid merchantId)
-    {
-        return Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out merchantId)
-            && merchantId != Guid.Empty;
-    }
-
-    private static PaymentHttpResponse ToResponse(Payment payment)
-    {
-        return new PaymentHttpResponse(
-            payment.Id,
-            payment.MerchantId,
-            payment.Amount.AmountMinor,
-            payment.Amount.Currency,
-            payment.Status,
-            payment.CreatedAtUtc,
-            payment.UpdatedAtUtc);
-    }
 }

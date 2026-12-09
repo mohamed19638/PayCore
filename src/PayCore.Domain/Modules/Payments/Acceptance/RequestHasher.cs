@@ -8,6 +8,20 @@ public static class RequestHasher
     private const int MinimumIdempotencyKeyLength = 16;
     private const int MaximumIdempotencyKeyLength = 128;
 
+    private sealed record CanonicalPaymentRequest(
+        long AmountMinor,
+        string Currency,
+        string PaymentToken);
+
+    private static string ValidateIdempotencyKey(string? idempotencyKey)
+    {
+        return idempotencyKey is { Length: >= MinimumIdempotencyKeyLength and <= MaximumIdempotencyKeyLength }
+            ? idempotencyKey
+            : throw new ArgumentException(
+                $"Idempotency-Key must contain {MinimumIdempotencyKeyLength} to {MaximumIdempotencyKeyLength} characters.",
+                nameof(idempotencyKey));
+    }
+
     public static byte[] HashIdempotencyKey(string? idempotencyKey)
     {
         string validatedKey = ValidateIdempotencyKey(idempotencyKey);
@@ -36,17 +50,4 @@ public static class RequestHasher
         return SHA256.HashData(canonicalJson);
     }
 
-    private static string ValidateIdempotencyKey(string? idempotencyKey)
-    {
-        return idempotencyKey is { Length: >= MinimumIdempotencyKeyLength and <= MaximumIdempotencyKeyLength }
-            ? idempotencyKey
-            : throw new ArgumentException(
-                $"Idempotency-Key must contain {MinimumIdempotencyKeyLength} to {MaximumIdempotencyKeyLength} characters.",
-                nameof(idempotencyKey));
-    }
-
-    private sealed record CanonicalPaymentRequest(
-        long AmountMinor,
-        string Currency,
-        string PaymentToken);
 }

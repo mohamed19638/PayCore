@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using PayCore.Application.Interfaces.Payments.Acceptance;
+using PayCore.Application.Modules.Payments.Acceptance;
 
 namespace PayCore.Api.Tests;
 

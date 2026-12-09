@@ -1,4 +1,4 @@
-using PayCore.Application.Interfaces.MerchantAccess;
+using PayCore.Application.Modules.MerchantAccess;
 using PayCore.Domain.Modules.MerchantAccess;
 
 namespace PayCore.UnitTests;

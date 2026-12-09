@@ -42,7 +42,7 @@ public sealed class DiagnosticsMiddlewareTests
     {
         using ILoggerFactory loggerFactory = LoggerFactory.Create(_ => { });
         DefaultHttpContext context = new();
-        context.Request.Headers[CorrelationIdMiddleware.HeaderName] = "trace-123";
+        context.Response.Headers[CorrelationIdMiddleware.HeaderName] = "trace-123";
         await using MemoryStream responseBody = new();
         context.Response.Body = responseBody;
         GlobalExceptionHandler handler = new(loggerFactory.CreateLogger<GlobalExceptionHandler>());
@@ -61,5 +61,30 @@ public sealed class DiagnosticsMiddlewareTests
         Assert.Equal("trace-123", body.RootElement.GetProperty("correlationId").GetString());
         Assert.DoesNotContain("secret SQL", serializedBody, StringComparison.Ordinal);
         Assert.DoesNotContain("stack details", serializedBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExceptionHandlerReturnsGeneratedCorrelationIdWhenRequestHeaderIsMissing()
+    {
+        using ILoggerFactory loggerFactory = LoggerFactory.Create(_ => { });
+        DefaultHttpContext context = new();
+        await using MemoryStream responseBody = new();
+        context.Response.Body = responseBody;
+        InvalidOperationException downstreamException = new("secret SQL details");
+        CorrelationIdMiddleware middleware = new(
+            _ => Task.FromException(downstreamException),
+            loggerFactory.CreateLogger<CorrelationIdMiddleware>());
+        GlobalExceptionHandler handler = new(loggerFactory.CreateLogger<GlobalExceptionHandler>());
+
+        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => middleware.InvokeAsync(context));
+        string generatedCorrelationId = context.Response.Headers[CorrelationIdMiddleware.HeaderName].ToString();
+        bool handled = await handler.TryHandleAsync(context, thrown, CancellationToken.None);
+
+        responseBody.Position = 0;
+        using JsonDocument body = await JsonDocument.ParseAsync(responseBody);
+        Assert.True(handled);
+        Assert.Equal(32, generatedCorrelationId.Length);
+        Assert.Equal(generatedCorrelationId, body.RootElement.GetProperty("correlationId").GetString());
     }
 }

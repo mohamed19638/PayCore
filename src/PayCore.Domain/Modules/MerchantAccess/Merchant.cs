@@ -40,7 +40,7 @@ public sealed class Merchant
             throw new ArgumentOutOfRangeException(nameof(name), "Merchant name must contain 1 to 100 characters.");
         }
 
-        (string rawApiKey, string keyId, byte[] secretHash) = ApiKey.CreateSandboxKey();
+        (string rawApiKey, string keyId, byte[] secretHash) = ApiKeyHasher.CreateSandboxKey();
         Merchant merchant = new(Guid.CreateVersion7(), normalizedName, now.ToUniversalTime());
         merchant._apiKeys.Add(ApiKey.Create(merchant.Id, keyId, secretHash, now, expiresAtUtc));
 
@@ -70,6 +70,6 @@ public sealed class Merchant
         ApiKey? apiKey = _apiKeys.SingleOrDefault(key => key.KeyId == keyId);
         return apiKey is not null
             && apiKey.IsUsableAt(now)
-            && ApiKey.VerifySecret(apiKey.SecretHash, presentedSecret);
+            && ApiKeyHasher.VerifySecret(apiKey.SecretHash, presentedSecret);
     }
 }

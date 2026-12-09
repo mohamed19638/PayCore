@@ -1,6 +1,6 @@
 using PayCore.Domain.Modules.MerchantAccess;
 
-namespace PayCore.Application.Interfaces.MerchantAccess;
+namespace PayCore.Application.Modules.MerchantAccess;
 
 public interface IMerchantRepository
 {

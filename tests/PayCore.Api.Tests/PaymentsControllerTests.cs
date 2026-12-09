@@ -67,6 +67,21 @@ public sealed class PaymentsControllerTests
     }
 
     [Fact]
+    public async Task CreateRejectsMissingIdempotencyKeyHeader()
+    {
+        using PaymentApiFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = CreateRequest(Guid.NewGuid(), "idem-payment-http-004", 1250);
+        _ = request.Headers.Remove("Idempotency-Key");
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        using JsonDocument body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Idempotency-Key header is required.", body.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task ListTraversesPagesWithoutDuplicatesAndScopesToMerchant()
     {
         using PaymentApiFactory factory = new();

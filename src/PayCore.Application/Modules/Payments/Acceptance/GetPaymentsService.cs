@@ -1,5 +1,4 @@
 using System.Text.Json;
-using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
 
 namespace PayCore.Application.Modules.Payments.Acceptance;
@@ -15,50 +14,7 @@ public sealed class GetPaymentsService
         _repository = repository;
     }
 
-    public Task<Payment?> GetByIdAsync(
-        Guid merchantId,
-        Guid paymentId,
-        CancellationToken cancellationToken)
-    {
-        ValidateMerchantId(merchantId);
-        return _repository.FindPaymentAsync(merchantId, ValidatePaymentId(paymentId), cancellationToken);
-    }
-
-    public async Task<PaymentPage> ListAsync(
-        Guid merchantId,
-        string? cursor,
-        int limit,
-        CancellationToken cancellationToken)
-    {
-        ValidateMerchantId(merchantId);
-        if (limit is < 1 or > MaximumPageSize)
-        {
-            throw new ArgumentOutOfRangeException(nameof(limit), "Limit must be between 1 and 100.");
-        }
-
-        DateTimeOffset? beforeCreatedAtUtc = null;
-        Guid? beforeId = null;
-        if (!string.IsNullOrWhiteSpace(cursor))
-        {
-            (DateTimeOffset createdAtUtc, Guid id) = DecodeCursor(cursor);
-            beforeCreatedAtUtc = createdAtUtc;
-            beforeId = id;
-        }
-
-        IReadOnlyList<Payment> results = await _repository.ListPaymentsCursorAsync(
-            merchantId,
-            beforeCreatedAtUtc,
-            beforeId,
-            limit + 1,
-            cancellationToken);
-        bool hasMore = results.Count > limit;
-        Payment[] items = [.. results.Take(limit)];
-        string? nextCursor = hasMore && items.Length > 0
-            ? EncodeCursor(items[^1].CreatedAtUtc, items[^1].Id)
-            : null;
-
-        return new PaymentPage(items, nextCursor, hasMore);
-    }
+    private sealed record CursorPayload(DateTimeOffset CreatedAtUtc, Guid Id);
 
     private static string EncodeCursor(DateTimeOffset createdAtUtc, Guid id)
     {
@@ -107,5 +63,49 @@ public sealed class GetPaymentsService
             : throw new ArgumentException("Payment ID cannot be empty.", nameof(paymentId));
     }
 
-    private sealed record CursorPayload(DateTimeOffset CreatedAtUtc, Guid Id);
+    public Task<Payment?> GetByIdAsync(
+        Guid merchantId,
+        Guid paymentId,
+        CancellationToken cancellationToken)
+    {
+        ValidateMerchantId(merchantId);
+        return _repository.FindPaymentAsync(merchantId, ValidatePaymentId(paymentId), cancellationToken);
+    }
+
+    public async Task<PaymentPage> ListAsync(
+        Guid merchantId,
+        string? cursor,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        ValidateMerchantId(merchantId);
+        if (limit is < 1 or > MaximumPageSize)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit), "Limit must be between 1 and 100.");
+        }
+
+        DateTimeOffset? beforeCreatedAtUtc = null;
+        Guid? beforeId = null;
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            (DateTimeOffset createdAtUtc, Guid id) = DecodeCursor(cursor);
+            beforeCreatedAtUtc = createdAtUtc;
+            beforeId = id;
+        }
+
+        IReadOnlyList<Payment> results = await _repository.ListPaymentsCursorAsync(
+            merchantId,
+            beforeCreatedAtUtc,
+            beforeId,
+            limit + 1,
+            cancellationToken);
+        bool hasMore = results.Count > limit;
+        Payment[] items = [.. results.Take(limit)];
+        string? nextCursor = hasMore && items.Length > 0
+            ? EncodeCursor(items[^1].CreatedAtUtc, items[^1].Id)
+            : null;
+
+        return new PaymentPage(items, nextCursor, hasMore);
+    }
+
 }

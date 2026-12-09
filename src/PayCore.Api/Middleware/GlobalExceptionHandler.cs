@@ -30,7 +30,7 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(exception);
 
-        string? correlationId = httpContext.Request.Headers[CorrelationIdMiddleware.HeaderName].FirstOrDefault();
+        string? correlationId = httpContext.Response.Headers[CorrelationIdMiddleware.HeaderName].FirstOrDefault();
         LogUnhandledRequestException(_logger, correlationId, exception);
 
         httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;

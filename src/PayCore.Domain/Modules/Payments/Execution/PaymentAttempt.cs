@@ -37,6 +37,20 @@ public sealed class PaymentAttempt
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
+    private void EnsureCurrentLease(Guid leaseToken)
+    {
+        if (leaseToken == Guid.Empty || Status != PaymentAttemptStatus.Processing || LeaseToken != leaseToken)
+        {
+            throw new InvalidOperationException("The lease token is invalid or no longer active.");
+        }
+    }
+
+    private void ClearLease()
+    {
+        LeaseToken = null;
+        LeaseExpiresAtUtc = null;
+    }
+
     public static PaymentAttempt Create(Guid paymentId, Guid merchantId, DateTimeOffset now)
     {
         if (paymentId == Guid.Empty)
@@ -112,17 +126,4 @@ public sealed class PaymentAttempt
         ClearLease();
     }
 
-    private void EnsureCurrentLease(Guid leaseToken)
-    {
-        if (leaseToken == Guid.Empty || Status != PaymentAttemptStatus.Processing || LeaseToken != leaseToken)
-        {
-            throw new InvalidOperationException("The lease token is invalid or no longer active.");
-        }
-    }
-
-    private void ClearLease()
-    {
-        LeaseToken = null;
-        LeaseExpiresAtUtc = null;
-    }
 }

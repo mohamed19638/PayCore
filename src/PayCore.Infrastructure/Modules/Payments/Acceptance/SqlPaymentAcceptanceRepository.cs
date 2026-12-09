@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using PayCore.Application.Interfaces.Payments.Acceptance;
+using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Execution;
 using PayCore.Domain.Modules.Payments.Outbox;
@@ -19,6 +19,15 @@ public sealed class SqlPaymentAcceptanceRepository : IPaymentAcceptanceRepositor
     {
         ArgumentNullException.ThrowIfNull(dbContext);
         _dbContext = dbContext;
+    }
+
+    private static bool IsIdempotencyKeyConflict(DbUpdateException exception)
+    {
+        return exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: IdempotencyUniqueConstraint
+        };
     }
 
     public Task<IdempotencyRecord?> FindIdempotencyRecordAsync(
@@ -111,12 +120,4 @@ public sealed class SqlPaymentAcceptanceRepository : IPaymentAcceptanceRepositor
             .ToListAsync(cancellationToken);
     }
 
-    private static bool IsIdempotencyKeyConflict(DbUpdateException exception)
-    {
-        return exception.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation,
-            ConstraintName: IdempotencyUniqueConstraint
-        };
-    }
 }

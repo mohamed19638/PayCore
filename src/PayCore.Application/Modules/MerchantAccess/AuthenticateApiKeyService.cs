@@ -1,4 +1,3 @@
-using PayCore.Application.Interfaces.MerchantAccess;
 using PayCore.Domain.Modules.MerchantAccess;
 
 namespace PayCore.Application.Modules.MerchantAccess;
@@ -21,7 +20,7 @@ public sealed class AuthenticateApiKeyService
 
     public async Task<Guid?> AuthenticateAsync(string? apiKey, CancellationToken cancellationToken)
     {
-        if (apiKey is null || !ApiKey.TryParse(apiKey, out string keyId, out _))
+        if (apiKey is null || !ApiKeyHasher.TryParse(apiKey, out string keyId, out _))
         {
             return null;
         }
@@ -31,7 +30,7 @@ public sealed class AuthenticateApiKeyService
 
         if (merchant is null)
         {
-            _ = ApiKey.VerifySecret(DummySecretHash, presentedSecret);
+            _ = ApiKeyHasher.VerifySecret(DummySecretHash, presentedSecret);
             return null;
         }
 
@@ -42,7 +41,7 @@ public sealed class AuthenticateApiKeyService
 
         if (!isAuthenticated && !secretWasChecked)
         {
-            _ = ApiKey.VerifySecret(DummySecretHash, presentedSecret);
+            _ = ApiKeyHasher.VerifySecret(DummySecretHash, presentedSecret);
         }
 
         return isAuthenticated ? merchant.Id : null;

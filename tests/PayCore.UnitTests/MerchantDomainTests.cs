@@ -14,7 +14,7 @@ public sealed class MerchantDomainTests
 
         Assert.Equal("Example Shop", merchant.Name);
         _ = Assert.Single(merchant.ApiKeys);
-        Assert.True(ApiKey.TryParse(rawApiKey, out string keyId, out byte[] secretHash));
+        Assert.True(ApiKeyHasher.TryParse(rawApiKey, out string keyId, out byte[] secretHash));
         Assert.Equal(keyId, Assert.Single(merchant.ApiKeys).KeyId);
         Assert.Equal(secretHash, Assert.Single(merchant.ApiKeys).SecretHash);
         Assert.Empty(typeof(Merchant).GetConstructors(BindingFlags.Public | BindingFlags.Instance));
@@ -28,7 +28,7 @@ public sealed class MerchantDomainTests
     [InlineData("pk_sandbox_0123456789abcdef_0123456789abcdef0123456789abcdef0123456789abcdef_extra")]
     public void InvalidApiKeysAreRejected(string? rawApiKey)
     {
-        Assert.False(ApiKey.TryParse(rawApiKey, out _, out _));
+        Assert.False(ApiKeyHasher.TryParse(rawApiKey, out _, out _));
     }
 
     [Fact]
@@ -37,7 +37,7 @@ public sealed class MerchantDomainTests
         DateTimeOffset now = DateTimeOffset.Parse("2026-01-01T00:00:00Z", CultureInfo.InvariantCulture);
         (Merchant merchant, string rawApiKey) = Merchant.Register("Example Shop", now);
 
-        Assert.True(ApiKey.TryParse(rawApiKey, out string keyId, out _));
+        Assert.True(ApiKeyHasher.TryParse(rawApiKey, out string keyId, out _));
         string secret = rawApiKey.Split('_')[3];
         Assert.True(merchant.Authenticate(keyId, secret, now));
         Assert.False(merchant.Authenticate(keyId, "wrong-secret", now));
@@ -49,7 +49,7 @@ public sealed class MerchantDomainTests
         DateTimeOffset now = DateTimeOffset.Parse("2026-01-01T00:00:00Z", CultureInfo.InvariantCulture);
         DateTimeOffset expiresAtUtc = now.AddHours(1);
         (Merchant merchant, string rawApiKey) = Merchant.Register("Example Shop", now, expiresAtUtc);
-        Assert.True(ApiKey.TryParse(rawApiKey, out string keyId, out _));
+        Assert.True(ApiKeyHasher.TryParse(rawApiKey, out string keyId, out _));
         string secret = rawApiKey.Split('_')[3];
 
         Assert.False(merchant.Authenticate(keyId, secret, expiresAtUtc));

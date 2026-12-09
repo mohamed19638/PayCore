@@ -48,6 +48,37 @@ public sealed class MerchantRepositoryTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public async Task FindByKeyIdLoadsOnlyTheMatchingApiKey()
+    {
+        await using AppDbContext dbContext = await CreateDatabaseAsync();
+        MerchantRepository repository = new(dbContext);
+        DateTimeOffset now = TimeProvider.System.GetUtcNow();
+        (Merchant merchant, _) = Merchant.Register("Example Shop", now);
+        await repository.AddAsync(merchant, CancellationToken.None);
+
+        ApiKey targetApiKey = ApiKey.Create(
+            merchant.Id,
+            "target-key-id",
+            ApiKeyHasher.HashSecret("target-secret"),
+            now);
+        ApiKey unrelatedApiKey = ApiKey.Create(
+            merchant.Id,
+            "unrelated-key-id",
+            ApiKeyHasher.HashSecret("unrelated-secret"),
+            now);
+        dbContext.ApiKeys.AddRange(targetApiKey, unrelatedApiKey);
+        _ = await dbContext.SaveChangesAsync();
+        dbContext.ChangeTracker.Clear();
+
+        Merchant? foundMerchant = await repository.FindByKeyIdAsync("target-key-id", CancellationToken.None);
+
+        Assert.NotNull(foundMerchant);
+        ApiKey matchedKey = Assert.Single(foundMerchant.ApiKeys);
+        Assert.Equal("target-key-id", matchedKey.KeyId);
+        Assert.Empty(dbContext.ChangeTracker.Entries());
+    }
+
+    [Fact]
     public async Task UpdateAsyncPersistsApiKeyRevocation()
     {
         await using AppDbContext dbContext = await CreateDatabaseAsync();

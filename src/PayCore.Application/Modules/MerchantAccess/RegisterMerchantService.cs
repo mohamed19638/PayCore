@@ -1,4 +1,3 @@
-using PayCore.Application.Interfaces.MerchantAccess;
 using PayCore.Domain.Modules.MerchantAccess;
 
 namespace PayCore.Application.Modules.MerchantAccess;

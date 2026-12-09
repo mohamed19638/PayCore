@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.MerchantAccess;
 using PayCore.Domain.Modules.Payments.Acceptance;

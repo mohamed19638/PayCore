@@ -16,18 +16,18 @@
 
 ### Task 0.2 — Empty Database Context & Readiness Probe
 - **Builds on:** Task 0.1.
-- **Teaching focus:** Liveness vs Readiness probes (why `/health/live` avoids DB calls while `/health/ready` checks SQL Server).
+- **Teaching focus:** Liveness vs Readiness probes (why `/health/live` avoids DB calls while `/health/ready` checks PostgreSQL).
 - **Production types (2):**
-  1. `AppDbContext` (class: empty EF Core `DbContext` configured with SQL Server).
+  1. `AppDbContext` (class: empty EF Core `DbContext` configured with PostgreSQL through Npgsql).
   2. `AppDbContextFactory` (class: design-time factory reading `PAYCORE_CONNECTION` env var for `dotnet ef`).
 - **Update:** Register `/health/ready` SQL probe in `Program.cs`.
-- **Verify:** `dotnet build` succeeds; `/health/live` returns `200`; `/health/ready` returns `503` without SQL Server and `200` with SQL Server.
+- **Verify:** `dotnet build` succeeds; `/health/live` returns `200`; `/health/ready` returns `503` without PostgreSQL and `200` with PostgreSQL.
 
-### Task 0.3 — Shared SQL Server Testcontainers Fixture
+### Task 0.3 — Shared PostgreSQL Testcontainers Fixture
 - **Builds on:** Task 0.2.
-- **Teaching focus:** Container lifecycle in integration tests (starting SQL Server once per test run via xUnit `ICollectionFixture` with isolated databases/schemas per test).
-- **Production types (0):** Test infrastructure only (`SqlServerFixture` providing isolated unique database names per test class inside one shared container, `SqlServerCollection` in `PayCore.IntegrationTests`).
-- **Verify:** `dotnet test` starts the shared SQL Server container once and verifies connectivity without per-class container restarts.
+- **Teaching focus:** Container lifecycle in integration tests (starting one PostgreSQL 17 container via xUnit `ICollectionFixture`, disabling parallel tests in the collection, and resetting the `public` schema before each test).
+- **Production types (0):** Test infrastructure only (`PostgreSqlFixture` and `PostgreSqlTestGroup` in `PayCore.IntegrationTests`, sharing one container).
+- **Verify:** `dotnet test` starts the shared PostgreSQL container once and verifies connectivity without per-class container restarts.
 
 ---
 
@@ -42,14 +42,14 @@
   3. `ApiKeyHasher` (static class: generates `pk_sandbox_<16HexKeyId>_<64HexSecret>` using lowercase hex `[0-9a-f]` so `_` never appears in `KeyId` or `Secret`; `TryParse(string? rawApiKey, ...)` and `MatchesSecret(byte[]? expectedHash, byte[]? candidateHash)` are strictly null-safe and return `false` without throwing; computes `SHA-256`; compares bytes with `CryptographicOperations.FixedTimeEquals`).
 - **Verify:** Unit tests cover key generation, parsing edge cases (null/whitespace, extra `_`, missing segments, wrong prefix, non-hex characters), null hash comparisons returning `false`, hash match, wrong secret rejection, exact-boundary expiry, and revocation.
 
-### Task 1.2 — Merchant & ApiKey SQL Schema
+### Task 1.2 — Merchant & ApiKey PostgreSQL Schema
 - **Builds on:** Task 0.2, Task 0.3, Task 1.1.
 - **Teaching focus:** Database-enforced uniqueness and foreign-key ownership (`KeyId` unique index and restricted FK to `Merchant`).
 - **Production types (2):**
   1. `MerchantConfiguration` (class: EF configuration).
   2. `ApiKeyConfiguration` (class: unique index on `KeyId`, restricted FK to `Merchant`).
 - **Update:** Add `DbSet<Merchant>` & `DbSet<ApiKey>` to `AppDbContext` + generate migration `InitialMerchantAccess`.
-- **Verify:** Shared SQL Server integration test runs `MigrateAsync()` and verifies schema creation without errors.
+- **Verify:** Shared PostgreSQL integration test runs `MigrateAsync()` and verifies schema creation without errors.
 
 ### Task 1.3 — Merchant Repository
 - **Builds on:** Task 1.2.
@@ -57,7 +57,7 @@
 - **Production types (2):**
   1. `IMerchantRepository` (interface: read `Merchant` & `ApiKey`, atomic `CreateMerchantWithKeyAsync`, `UpdateApiKeyAsync`).
   2. `SqlMerchantRepository` (class: implements `IMerchantRepository`; read paths use `.AsNoTracking()`).
-- **Verify:** Shared SQL Server integration test saves Merchant + ApiKey atomically and proves duplicate `KeyId` is rejected by the SQL unique constraint.
+- **Verify:** Shared PostgreSQL integration test saves Merchant + ApiKey atomically and proves duplicate `KeyId` is rejected by the PostgreSQL unique constraint.
 
 ### Task 1.4 — Register Merchant Application Service
 - **Builds on:** Task 1.1, Task 1.3.
@@ -124,23 +124,23 @@
   3. `RequestHasher` (static class: validates `Idempotency-Key` length 16..128 chars, hashes key with `SHA-256`, and computes `SHA-256` over a dedicated canonical record with explicit named properties — never `ValueTuple` — serialized via `JsonSerializer` with null checks before normalization).
 - **Verify:** Unit tests prove null fields throw `ArgumentException` (never `NullReferenceException`), identical requests match, and changing any single field (amount, currency, or token) produces a different hash.
 
-### Task 2.4 — Payment & Idempotency SQL Schema
+### Task 2.4 — Payment & Idempotency PostgreSQL Schema
 - **Builds on:** Task 1.2, Task 2.2, Task 2.3.
 - **Teaching focus:** Composite indexes for keyset pagination `(MerchantId, CreatedAtUtc, Id)` and unique constraints as the authority for idempotency.
 - **Production types (2):**
   1. `PaymentConfiguration` (class: FK to `Merchant`, maps `Money` columns `AmountMinor` & `Currency`, composite index `(MerchantId, CreatedAtUtc, Id)`).
   2. `IdempotencyRecordConfiguration` (class: unique index on `(MerchantId, OperationScope, KeyHash)`).
 - **Update:** Add `DbSets` to `AppDbContext` + generate migration `AddPaymentAcceptance`.
-- **Verify:** Shared SQL Server integration test runs `MigrateAsync()` cleanly.
+- **Verify:** Shared PostgreSQL integration test runs `MigrateAsync()` cleanly.
 
 ### Task 2.5 — Payment Acceptance Repository
 - **Builds on:** Task 1.3, Task 2.4.
-- **Teaching focus:** Handling concurrent duplicate inserts safely (catching SQL unique violations `2601`/`2627` with explicit transaction rollback).
+- **Teaching focus:** Handling concurrent duplicate inserts safely (catching PostgreSQL unique violations by SQLSTATE `23505` and explicitly rolling back the failed transaction).
 - **Production types (3):**
   1. `PaymentInsertOutcome` (enum: `Inserted`, `DuplicateKey`).
   2. `IPaymentAcceptanceRepository` (interface: `FindIdempotencyRecordAsync`, `InsertPaymentWithIdempotencyAsync`, `FindPaymentAsync`, `ListPaymentsCursorAsync`).
-  3. `SqlPaymentAcceptanceRepository` (class: atomic transaction, explicit `RollbackAsync` on `2601`/`2627`, `.AsNoTracking()` + `MerchantId` filter on all reads, keyset pagination ordered by `(CreatedAtUtc, Id)`).
-- **Verify:** Shared SQL Server integration test fires 2 parallel inserts with the same key and proves **only 1 Payment** is persisted while the second returns `DuplicateKey`.
+  3. `SqlPaymentAcceptanceRepository` (class: atomic transaction, explicit `RollbackAsync` on the named idempotency constraint's PostgreSQL unique violation, `.AsNoTracking()` + `MerchantId` filter on all reads, keyset pagination ordered by `(CreatedAtUtc, Id)`).
+- **Verify:** Shared PostgreSQL integration test fires 2 parallel inserts with the same key and proves **only 1 Payment** is persisted while the second returns `DuplicateKey`.
 
 ### Task 2.6 — Create Payment Application Service
 - **Builds on:** Task 2.3, Task 2.5.
@@ -190,7 +190,7 @@
 
 > Strict Flow-First order: **Acceptance Trigger -> Outbox -> RabbitMQ -> Worker Claim -> Execute Service -> Consumer -> FakeGateway -> Ledger -> Reconciliation**.
 
-### Task 3.1 — PaymentAttempt Domain & SQL Schema
+### Task 3.1 — PaymentAttempt Domain & PostgreSQL Schema
 - **Builds on:** Task 2.4.
 - **Teaching focus:** Separating the business resource (`Payment`) from execution attempts (`PaymentAttempt`) so `ExternalReference` never changes across retries or timeouts.
 - **Production types (3):**
@@ -198,17 +198,17 @@
   2. `PaymentAttempt` (class: `Id`, `PaymentId`, `MerchantId`, `ExternalReference`, `Status`, `RetryCount`, `LeaseToken`, `LeaseExpiresAtUtc`, `FailureReason`, with guarded state transitions).
   3. `PaymentAttemptConfiguration` (class: unique index on `ExternalReference`, unique index on `PaymentId`, composite index `(Status, LeaseExpiresAtUtc, RetryCount)`).
 - **Update:** Add `DbSet<PaymentAttempt>` to `AppDbContext` + migration `AddPaymentAttempts`.
-- **Verify:** Unit tests prove terminal-state guards and `ExternalReference` preservation; SQL integration test runs `MigrateAsync()`.
+- **Verify:** Unit tests prove terminal-state guards and `ExternalReference` preservation; PostgreSQL integration test runs `MigrateAsync()`.
 
 ### Task 3.2 — Outbox Table & Atomic Trigger in `CreatePaymentService`
 - **Builds on:** Task 2.6, Task 3.1.
-- **Teaching focus:** The Transactional Outbox pattern (why `Payment`, `PaymentAttempt`, and `OutboxMessage` must commit in one atomic SQL transaction, with `LockToken`/`LockedUntilUtc` ready for lease-based publishing).
+- **Teaching focus:** The Transactional Outbox pattern (why `Payment`, `PaymentAttempt`, and `OutboxMessage` must commit in one atomic PostgreSQL transaction, with `LockToken`/`LockedUntilUtc` ready for lease-based publishing).
 - **Production types (3):**
   1. `OutboxMessage` (class: `Id`, `EventType`, `RoutingKey`, `PayloadJson`, `CreatedAtUtc`, `LockToken`, `LockedUntilUtc`, `PublishedAtUtc`, `AttemptCount`, `LastError`).
   2. `PaymentExecutionRequested` (record: `PaymentId`, `MerchantId`, `AttemptId`, `ExternalReference`, `AmountMinor`, `Currency`, `PaymentToken`).
   3. `OutboxMessageConfiguration` (class: filtered index on `(PublishedAtUtc, LockedUntilUtc, CreatedAtUtc) WHERE PublishedAtUtc IS NULL`).
-- **Update:** Add migration `AddOutboxMessages` and update `CreatePaymentService` & `SqlPaymentAcceptanceRepository` to persist `Payment` + `IdempotencyRecord` + `PaymentAttempt` (`ExternalReference = $"pay-{payment.Id:N}"`) + `OutboxMessage("ExecutePayment", "payments.execute", ...)` atomically in 1 SQL transaction.
-- **Verify:** SQL integration test proves all 4 rows commit together on acceptance and roll back completely on duplicate-key conflict.
+- **Update:** Add migration `AddOutboxMessages` and update `CreatePaymentService` & `SqlPaymentAcceptanceRepository` to persist `Payment` + `IdempotencyRecord` + `PaymentAttempt` (`ExternalReference = $"pay-{payment.Id:N}"`) + `OutboxMessage("ExecutePayment", "payments.execute", ...)` atomically in 1 PostgreSQL transaction.
+- **Verify:** PostgreSQL integration test proves all 4 rows commit together on acceptance and roll back completely on duplicate-key conflict.
 
 ### Task 3.3 — RabbitMQ Options, Topology & Publisher Contract
 - **Builds on:** Task 3.2.
@@ -233,15 +233,16 @@
 - **Production types (3):**
   1. `OutboxBatchItem` (record: `Id`, `EventType`, `RoutingKey`, `PayloadJson`, `LockToken`).
   2. `IOutboxRepository` (interface: `ClaimBatchAsync`, `MarkPublishedAsync`, `RecordFailureAsync`).
-  3. `SqlOutboxRepository` (class: claims unpublished rows via an **atomic conditional SQL `UPDATE`** setting `LockToken` and `LockedUntilUtc` in a short tx; `MarkPublishedAsync` updates `PublishedAtUtc` only when `LockToken` still matches; `RecordFailureAsync` releases lock and increments `AttemptCount`).
-- **Verify:** SQL Server integration tests prove: (a) two parallel workers calling `ClaimBatchAsync` receive disjoint batches, and (b) when a crashed worker's `LockedUntilUtc` expires, a second worker successfully re-claims and publishes the message.
+  3. `SqlOutboxRepository` (class: claims unpublished rows in one PostgreSQL statement using a CTE, `FOR UPDATE SKIP LOCKED`, and an update that sets `LockToken` and `LockedUntilUtc`; `MarkPublishedAsync` updates `PublishedAtUtc` only when `LockToken` still matches; `RecordFailureAsync` releases the lock and increments `AttemptCount`).
+- **Verify:** PostgreSQL integration tests prove: (a) two parallel workers calling `ClaimBatchAsync` receive disjoint batches, and (b) when a crashed worker's `LockedUntilUtc` expires, a second worker successfully re-claims and publishes the message.
 
 ### Task 3.6 — Worker Host & Outbox Publisher Job
 - **Builds on:** Task 3.4, Task 3.5.
-- **Teaching focus:** Separating short SQL claim/commit transactions from external RabbitMQ network calls inside a background worker.
+- **Teaching focus:** Separating short PostgreSQL claim/commit transactions from external RabbitMQ network calls inside a background worker.
 - **Production types (1 + new host project):**
   - Add `PayCore.Worker` project to `PayCore.slnx` (`Program.cs`).
   1. `OutboxPublisherJob` (class: `BackgroundService` polling every 1s -> short `ClaimBatchAsync` tx -> `IExecutionMessagePublisher.PublishAsync` **outside** any SQL tx -> short `MarkPublishedAsync` tx; catches broker failures without crashing host).
+- **Database startup:** Keep migration ownership singular. In the current development setup the API applies migrations; the Worker assumes the schema is already current and must not run a competing startup migration.
 - **Verify:** Tests prove unpublished outbox rows are published and marked published; simulated broker error leaves row unpublished, increments `AttemptCount`, and releases the lock cleanly.
 
 ### Task 3.7 — Gateway Contract (`IPaymentGateway`)
@@ -255,12 +256,12 @@
 
 ### Task 3.8 — Race-Safe Payment Claim Repository
 - **Builds on:** Task 3.1, Task 3.7.
-- **Teaching focus:** Atomic conditional SQL updates for Worker claims (why `READ COMMITTED` read-then-write allows two workers to double-charge a customer).
+- **Teaching focus:** Atomic conditional PostgreSQL updates for Worker claims (why `READ COMMITTED` read-then-write allows two workers to double-charge a customer).
 - **Production types (3):**
   1. `ClaimedPaymentExecution` (record: `PaymentId`, `MerchantId`, `AttemptId`, `ExternalReference`, `AmountMinor`, `Currency`, `PaymentToken`, `LeaseToken`, `NeedsGatewayLookup`).
   2. `IPaymentExecutionRepository` (interface: `ClaimAttemptAsync`, `FinalizeAttemptAsync`).
-  3. `SqlPaymentExecutionRepository` (class: `ClaimAttemptAsync` executes an **atomic conditional SQL `UPDATE`** setting `Status = Processing`, `LeaseToken`, `LeaseExpiresAtUtc`, and incrementing `RetryCount` only when `Status IN (Pending, NeedsCheck)` or `(Status == Processing AND LeaseExpiresAtUtc <= @now)`; `FinalizeAttemptAsync` atomically checks `LeaseToken == expectedLeaseToken` before updating state).
-- **Verify:** SQL Server Testcontainer concurrency test fires 2 parallel `ClaimAttemptAsync` calls for the same attempt and proves **strictly 1 succeeds** while the second receives `null`; stale `LeaseToken` in `FinalizeAttemptAsync` updates 0 rows.
+  3. `SqlPaymentExecutionRepository` (class: `ClaimAttemptAsync` executes an **atomic conditional PostgreSQL `UPDATE`** setting `Status = Processing`, `LeaseToken`, `LeaseExpiresAtUtc`, and incrementing `RetryCount` only when `Status IN (Pending, NeedsCheck)` or `(Status == Processing AND LeaseExpiresAtUtc <= @now)`; `FinalizeAttemptAsync` atomically checks `LeaseToken == expectedLeaseToken` before updating state).
+- **Verify:** PostgreSQL Testcontainers concurrency test fires 2 parallel `ClaimAttemptAsync` calls for the same attempt and proves **strictly 1 succeeds** while the second receives `null`; stale `LeaseToken` in `FinalizeAttemptAsync` updates 0 rows.
 
 ### Task 3.9 — Execute Payment Service (Orchestrator)
 - **Builds on:** Task 3.7, Task 3.8.
@@ -302,15 +303,15 @@
   3. `LedgerEntry` (class: `Id`, `JournalId`, `Account`, `Direction`, `AmountMinor`, `Currency`).
 - **Verify:** Unit tests enforce positive amounts and currency validation on `LedgerEntry`.
 
-### Task 3.14 — Ledger Journal, SQL Schema & Capture Posting
+### Task 3.14 — Ledger Journal, PostgreSQL Schema & Capture Posting
 - **Builds on:** Task 3.8, Task 3.13.
 - **Teaching focus:** Balanced append-only journals committed atomically with `Payment = Succeeded`, using a filtered unique index (`WHERE JournalType = 'Capture'`) so F4 Refunds can add reversal journals later.
 - **Production types (3):**
   1. `JournalType` (enum: `Capture`, `RefundReversal`).
   2. `LedgerJournal` (class: `Id`, `PaymentId`, `PaymentAttemptId`, `MerchantId`, `Type`, `AmountMinor`, `Currency`, `PostedAtUtc`, `Entries`; factory `CreateCapture(...)` producing balanced Debit `GatewayClearing` + Credit `MerchantPayable`).
   3. `LedgerJournalConfiguration` (class: maps `LedgerJournals` + owned/child `LedgerEntries`, filtered unique index on `PaymentId` `WHERE JournalType = 'Capture'`, filtered unique index on `PaymentAttemptId` `WHERE PaymentAttemptId IS NOT NULL`).
-- **Update:** Add migration `AddLedger` and update `SqlPaymentExecutionRepository.FinalizeAttemptAsync` to create `LedgerJournal.CreateCapture(...)` **inside the same SQL transaction** as `Payment = Succeeded` (and never on `Failed` or `NeedsCheck`).
-- **Verify:** SQL integration tests prove `Succeeded` creates 1 balanced journal, `Failed`/`NeedsCheck` create 0 journals, and inserting a second `Capture` journal for the same `PaymentId` fails at the SQL unique constraint.
+- **Update:** Add migration `AddLedger` and update `SqlPaymentExecutionRepository.FinalizeAttemptAsync` to create `LedgerJournal.CreateCapture(...)` **inside the same PostgreSQL transaction** as `Payment = Succeeded` (and never on `Failed` or `NeedsCheck`).
+- **Verify:** PostgreSQL integration tests prove `Succeeded` creates 1 balanced journal, `Failed`/`NeedsCheck` create 0 journals, and inserting a second `Capture` journal for the same `PaymentId` fails at the PostgreSQL unique constraint.
 
 ### Task 3.15 — Payment Reconciliation Repository (With Terminal Exhaustion)
 - **Builds on:** Task 3.1, Task 3.14.
@@ -319,14 +320,14 @@
   1. `ReconciliationPolicy` (static class: `MaxAutomaticAttempts = 5`, `StalePendingAge = 2 minutes`).
   2. `IReconciliationRepository` (interface: `GetRecoverableAttemptsAsync`, `FailExhaustedAttemptsAsync`).
   3. `SqlReconciliationRepository` (class: uses `(Status, LeaseExpiresAtUtc, RetryCount)` index to find recoverable `NeedsCheck`, expired `Processing`, and stale `Pending` attempts with `RetryCount < 5`; transitions `RetryCount >= 5` non-terminal attempts to terminal `Failed` with reason `"RecoveryExhausted"` and sets `Payment` to `Failed` with 0 ledger entries).
-- **Verify:** SQL integration tests prove: (a) stale `Pending` attempts older than threshold are picked up, and (b) attempts reaching `RetryCount == 5` transition to terminal `Failed ("RecoveryExhausted")` with `Payment = Failed` and 0 ledger journals.
+- **Verify:** PostgreSQL integration tests prove: (a) stale `Pending` attempts older than threshold are picked up, and (b) attempts reaching `RetryCount == 5` transition to terminal `Failed ("RecoveryExhausted")` with `Payment = Failed` and 0 ledger journals.
 
 ### Task 3.16 — Reconciliation Job & Full Container E2E Tests
 - **Builds on:** Task 3.6, Task 3.10, Task 3.12, Task 3.15.
-- **Teaching focus:** Verifying an entire async payment pipeline end-to-end across real SQL Server and RabbitMQ containers.
+- **Teaching focus:** Verifying an entire async payment pipeline end-to-end across real PostgreSQL and RabbitMQ containers.
 - **Production types (1):**
   1. `ReconciliationJob` (class: `BackgroundService` every 30s calling `FailExhaustedAttemptsAsync` then republishing recoverable `PaymentExecutionRequested` messages via `IExecutionMessagePublisher`).
-- **Verify:** Real **SQL Server + RabbitMQ Testcontainers** E2E tests prove:
+- **Verify:** Real **PostgreSQL + RabbitMQ Testcontainers** E2E tests prove:
   1. `POST /v1/payments` (`tok_sandbox_approved`) -> `Outbox` -> `RabbitMQ` -> `PaymentExecutionJob` -> `FakePaymentGateway` -> `Succeeded` + 1 balanced `LedgerJournal`.
   2. `tok_sandbox_timeout_after` -> `NeedsCheck` -> `ReconciliationJob` -> `CheckStatusAsync` -> `Succeeded` + 1 `LedgerJournal` (`SideEffectCount == 1`).
   3. Exhausted attempts (`RetryCount == 5`) -> terminal `Failed ("RecoveryExhausted")` with `Payment = Failed`.
@@ -345,7 +346,7 @@
   3. `RefundIdempotencyRecord` (class: `Id`, `MerchantId`, `KeyHash`, `RequestHash`, `RefundId`, `CreatedAtUtc`).
 - **Verify:** Unit tests enforce positive amounts, `ExternalReference` prefix `"refund-"`, and guarded state transitions.
 
-### Task 4.2 — Refund SQL Schema & Ledger Reversal Support
+### Task 4.2 — Refund PostgreSQL Schema & Ledger Reversal Support
 - **Builds on:** Task 3.14, Task 4.1.
 - **Teaching focus:** Extending `LedgerJournal` with filtered unique indexes so one `Payment` can have 1 `Capture` journal plus multiple `RefundReversal` journals.
 - **Production types (3):**
@@ -353,16 +354,16 @@
   2. `RefundConfiguration` (class: FK to `Payment`, index `(PaymentId, Status)`, unique `ExternalReference`).
   3. `RefundIdempotencyConfiguration` (class: unique `(MerchantId, KeyHash)`).
 - **Update:** Add nullable `RefundId` + `CreateRefundReversal(...)` factory (Debit `MerchantPayable`, Credit `GatewayClearing`) to `LedgerJournal`, add filtered unique index `WHERE RefundId IS NOT NULL` to `LedgerJournalConfiguration`, and generate migration `AddRefunds`.
-- **Verify:** SQL integration test runs `MigrateAsync()` and proves 1 `Capture` + 2 `RefundReversal` journals for the same `PaymentId` succeed, while a duplicate reversal for the same `RefundId` is blocked.
+- **Verify:** PostgreSQL integration test runs `MigrateAsync()` and proves 1 `Capture` + 2 `RefundReversal` journals for the same `PaymentId` succeed, while a duplicate reversal for the same `RefundId` is blocked.
 
-### Task 4.3 — Refund Reservation Repository (SQL Row Lock)
+### Task 4.3 — Refund Reservation Repository (PostgreSQL Row Lock)
 - **Builds on:** Task 4.2.
-- **Teaching focus:** Pessimistic row locking (`WITH (UPDLOCK, HOLDLOCK)`) and pool-safe `SET LOCK_TIMEOUT` reset in `finally` to prevent over-refunds under parallel requests.
+- **Teaching focus:** Pessimistic row locking with PostgreSQL `SELECT ... FOR UPDATE` and a transaction-scoped `SET LOCAL lock_timeout` to prevent over-refunds under parallel requests without leaking settings through pooled connections.
 - **Production types (3):**
   1. `RefundRequestOutcome` (enum: `Reserved`, `Replayed`, `Conflict`, `DuplicateKey`, `PaymentNotFound`, `PaymentNotRefundable`, `CurrencyMismatch`, `ExceedsAvailableAmount`, `LockTimeout`).
   2. `IRefundReservationRepository` (interface).
-  3. `SqlRefundReservationRepository` (class: short SQL tx running `SET LOCK_TIMEOUT 2000` with guaranteed `SET LOCK_TIMEOUT -1` in `finally`; locks `Payment` via `FromSqlInterpolated` `WITH (UPDLOCK, HOLDLOCK)`; checks `Payment.Status == Succeeded` & matching `Currency`; computes `available = Captured - Succeeded - Pending/Processing/NeedsCheck`; inserts `Refund` + `RefundIdempotencyRecord` + `OutboxMessage("ExecuteRefund", "refunds.execute", ...)` atomically).
-- **Verify:** Shared SQL Server Testcontainer concurrency test fires **5 parallel full-refund requests** on the same `Payment` and proves **strictly 1 succeeds** while 4 fail with `ExceedsAvailableAmount`.
+  3. `SqlRefundReservationRepository` (class: short PostgreSQL transaction using `SET LOCAL lock_timeout = '2s'`; locks `Payment` with `SELECT ... FOR UPDATE` via `FromSqlInterpolated` inside that transaction; checks `Payment.Status == Succeeded` and matching `Currency`; computes `available = Captured - Succeeded - Pending/Processing/NeedsCheck`; inserts `Refund` + `RefundIdempotencyRecord` + `OutboxMessage("ExecuteRefund", "refunds.execute", ...)` atomically and handles unique violations by PostgreSQL SQLSTATE).
+- **Verify:** Shared PostgreSQL Testcontainers concurrency test fires **5 parallel full-refund requests** on the same `Payment` and proves **strictly 1 succeeds** while 4 fail with `ExceedsAvailableAmount`.
 
 ### Task 4.4 — Create Refund Application Service
 - **Builds on:** Task 4.3.
@@ -423,7 +424,7 @@
   1. `IRefundReconciliationRepository` (interface).
   2. `SqlRefundReconciliationRepository` (class: sweeps `NeedsCheck`, expired `Processing` leases, and stale `Pending` refunds with `RetryCount < 5`; transitions `RetryCount >= 5` to terminal `Failed ("RecoveryExhausted")` releasing the reservation with 0 reversal journals).
   3. `RefundReconciliationJob` (class: `BackgroundService` every 30s finalizing exhausted refunds and republishing recoverable ones).
-- **Verify:** Real SQL Server + RabbitMQ Testcontainers E2E tests prove: partial refund, full refund, declined refund releasing limit, `timeout_after` holding reservation until `CheckRefundStatusAsync` succeeds -> reversal journal posted, and exhausted refund (`RetryCount == 5`) -> `Failed ("RecoveryExhausted")` releasing the reservation!
+- **Verify:** Real PostgreSQL + RabbitMQ Testcontainers E2E tests prove: partial refund, full refund, declined refund releasing limit, `timeout_after` holding reservation until `CheckRefundStatusAsync` succeeds -> reversal journal posted, and exhausted refund (`RetryCount == 5`) -> `Failed ("RecoveryExhausted")` releasing the reservation!
 
 ---
 
@@ -443,7 +444,7 @@
 - **Builds on:** Task 5.1.
 - **Teaching focus:** Reproducible local execution and honest documentation of sandbox limits.
 - **Production types (0):**
-  - `docker-compose.yml` (SQL Server + RabbitMQ with healthchecks, non-committed dev password docs).
+  - `docker-compose.yml` (PostgreSQL + RabbitMQ with healthchecks, non-committed dev password docs).
   - `PayCore.http` (step-by-step executable walkthrough: register merchant -> payment approved -> payment `timeout_after` recovery -> partial refund -> inspect ledger).
   - GitHub Actions CI workflow (restore, format check, build, unit/API/architecture tests, container integration tests).
   - Honest `README.md` documenting sandbox assumptions and limitations.

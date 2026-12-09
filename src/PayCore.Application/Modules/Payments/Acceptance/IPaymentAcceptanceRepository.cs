@@ -2,7 +2,7 @@ using PayCore.Domain.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Execution;
 using PayCore.Domain.Modules.Payments.Outbox;
 
-namespace PayCore.Application.Interfaces.Payments.Acceptance;
+namespace PayCore.Application.Modules.Payments.Acceptance;
 
 public interface IPaymentAcceptanceRepository
 {

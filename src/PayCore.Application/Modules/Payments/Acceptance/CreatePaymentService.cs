@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Execution;
 using PayCore.Domain.Modules.Payments.Outbox;
@@ -23,6 +22,26 @@ public sealed class CreatePaymentService
 
         _repository = repository;
         _timeProvider = timeProvider;
+    }
+
+    private async Task<CreatePaymentResult> ResolveExistingAsync(
+        IdempotencyRecord record,
+        Guid merchantId,
+        byte[] requestHash,
+        CancellationToken cancellationToken)
+    {
+        if (!CryptographicOperations.FixedTimeEquals(record.RequestHash, requestHash))
+        {
+            return new CreatePaymentResult(CreatePaymentOutcome.Conflict, null);
+        }
+
+        Payment? existingPayment = await _repository.FindPaymentAsync(
+            merchantId,
+            record.ResourceId,
+            cancellationToken);
+        return existingPayment is null
+            ? throw new InvalidOperationException("Idempotency record references a missing payment.")
+            : new CreatePaymentResult(CreatePaymentOutcome.Replayed, existingPayment);
     }
 
     public async Task<CreatePaymentResult> CreateAsync(
@@ -107,23 +126,4 @@ public sealed class CreatePaymentService
             : await ResolveExistingAsync(concurrentRecord, merchantId, requestHash, cancellationToken);
     }
 
-    private async Task<CreatePaymentResult> ResolveExistingAsync(
-        IdempotencyRecord record,
-        Guid merchantId,
-        byte[] requestHash,
-        CancellationToken cancellationToken)
-    {
-        if (!CryptographicOperations.FixedTimeEquals(record.RequestHash, requestHash))
-        {
-            return new CreatePaymentResult(CreatePaymentOutcome.Conflict, null);
-        }
-
-        Payment? existingPayment = await _repository.FindPaymentAsync(
-            merchantId,
-            record.ResourceId,
-            cancellationToken);
-        return existingPayment is null
-            ? throw new InvalidOperationException("Idempotency record references a missing payment.")
-            : new CreatePaymentResult(CreatePaymentOutcome.Replayed, existingPayment);
-    }
 }

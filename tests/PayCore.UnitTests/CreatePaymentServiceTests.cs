@@ -1,5 +1,4 @@
 using System.Text.Json;
-using PayCore.Application.Interfaces.Payments.Acceptance;
 using PayCore.Application.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Acceptance;
 using PayCore.Domain.Modules.Payments.Execution;

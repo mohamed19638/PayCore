@@ -1,4 +1,4 @@
-namespace PayCore.Application.Interfaces.Payments.Acceptance;
+namespace PayCore.Application.Modules.Payments.Acceptance;
 
 public enum PaymentInsertOutcome
 {

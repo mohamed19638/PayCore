@@ -63,6 +63,21 @@ public sealed class Payment
             normalizedNow);
     }
 
+    private void EnsureStatus(PaymentStatus expectedStatus, string operation)
+    {
+        if (Status != expectedStatus)
+        {
+            throw new InvalidOperationException(
+                $"Cannot execute {operation} when payment status is {Status}.");
+        }
+    }
+
+    private void MoveTo(PaymentStatus status, DateTimeOffset now)
+    {
+        Status = status;
+        UpdatedAtUtc = now.ToUniversalTime();
+    }
+
     public void StartProcessing(DateTimeOffset now)
     {
         EnsureStatus(PaymentStatus.Pending, nameof(StartProcessing));
@@ -81,18 +96,4 @@ public sealed class Payment
         MoveTo(PaymentStatus.Failed, now);
     }
 
-    private void EnsureStatus(PaymentStatus expectedStatus, string operation)
-    {
-        if (Status != expectedStatus)
-        {
-            throw new InvalidOperationException(
-                $"Cannot execute {operation} when payment status is {Status}.");
-        }
-    }
-
-    private void MoveTo(PaymentStatus status, DateTimeOffset now)
-    {
-        Status = status;
-        UpdatedAtUtc = now.ToUniversalTime();
-    }
 }

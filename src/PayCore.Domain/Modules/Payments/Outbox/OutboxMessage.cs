@@ -25,15 +25,15 @@ public sealed class OutboxMessage
 
     public Guid Id { get; private set; }
 
-    public string EventType { get; private set; }
+    public string EventType { get; private set; } // like a topic name, e.g. "PaymentExecutedEvent" or "PaymentFailedEvent"
 
-    public string RoutingKey { get; private set; }
+    public string RoutingKey { get; private set; } // where the message will be sent, like a topic or queue name
 
-    public string PayloadJson { get; private set; }
+    public string PayloadJson { get; private set; } // data that was sent
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
-    public Guid? LockToken { get; private set; }
+    public Guid? LockToken { get; private set; } // a unique identifier for the lock, used to ensure that only the process that acquired the lock can release it
 
     public DateTimeOffset? LockedUntilUtc { get; private set; }
 

@@ -6,4 +6,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Update="Modules/Payments/Execution/**/*.cs" />
+    <Compile Update="Modules/Payments/Outbox/**/*.cs" />
+    <Folder Include="Modules/Payments/Execution/" />
+    <Folder Include="Modules/Payments/Outbox/" />
+  </ItemGroup>
+
 </Project>
